@@ -4,42 +4,60 @@ use std::cmp::{min, Ordering};
 use std::collections::HashMap;
 use std::fmt::{self, Formatter};
 use std::rc::Rc;
+#[cfg(crossfont_fontconfig)]
 use std::time::{Duration, Instant};
 
 use freetype::face::LoadFlag;
 use freetype::tt_os2::TrueTypeOS2Table;
 use freetype::{self, Library, Matrix};
 use freetype::{freetype_sys, Face as FtFace};
-use libc::{c_long, c_uint};
-use log::{debug, trace};
+#[cfg(crossfont_fontconfig)]
+use libc::c_long;
+use libc::c_uint;
+#[cfg(crossfont_fontconfig)]
+use log::debug;
+use log::trace;
 
+// Fontconfig-based discovery (desktop unix). On Android/iOS the `direct` module
+// provides a Fontconfig-free path that loads fonts by file path. (fressh fork)
+#[cfg(crossfont_fontconfig)]
 pub mod fc;
-
+#[cfg(crossfont_fontconfig)]
 use fc::{CharSet, FtFaceLocation, Pattern, PatternHash, PatternRef, Rgba};
+
+#[cfg(not(crossfont_fontconfig))]
+mod direct;
+#[cfg(not(crossfont_fontconfig))]
+use direct::{FtFaceLocation, Rgba};
 
 use super::{
     BitmapBuffer, Error, FontDesc, FontKey, GlyphKey, Metrics, Rasterize, RasterizedGlyph, Size,
-    Slant, Style, Weight,
 };
+#[cfg(crossfont_fontconfig)]
+use super::{Slant, Style, Weight};
 
 /// FreeType uses 0 for the missing glyph:
 /// https://freetype.org/freetype2/docs/reference/ft2-base_interface.html#ft_get_char_index
 const MISSING_GLYPH_INDEX: u32 = 0;
 
 /// Delay before font config reload after creating the `Rasterizer`.
+#[cfg(crossfont_fontconfig)]
 const RELOAD_DELAY: Duration = Duration::from_secs(2);
 
+#[cfg(crossfont_fontconfig)]
 struct FallbackFont {
     pattern: Pattern,
     key: FontKey,
 }
 
+#[cfg(crossfont_fontconfig)]
 impl FallbackFont {
     fn new(pattern: Pattern, key: FontKey) -> FallbackFont {
         Self { pattern, key }
     }
 }
 
+#[cfg(crossfont_fontconfig)]
 impl FontKey {
     fn from_pattern_hashes(lhs: PatternHash, rhs: PatternHash) -> Self {
         // XOR two hashes to get a font ID.
@@ -47,6 +65,7 @@ impl FontKey {
     }
 }
 
+#[cfg(crossfont_fontconfig)]
 #[derive(Default)]
 struct FallbackList {
     list: Vec<FallbackFont>,
@@ -88,10 +107,12 @@ impl fmt::Debug for FaceLoadingProperties {
 /// Rasterizes glyphs for a single font face.
 pub struct FreeTypeRasterizer {
     loader: FreeTypeLoader,
+    #[cfg(crossfont_fontconfig)]
     fallback_lists: HashMap<FontKey, FallbackList>,
 
     /// Rasterizer creation time stamp to delay lazy font config updates
     /// in `Rasterizer::load_font`.
+    #[cfg(crossfont_fontconfig)]
     creation_timestamp: Option<Instant>,
 }
 
@@ -100,6 +121,7 @@ fn to_freetype_26_6(f: f32) -> isize {
     ((1i32 << 6) as f32 * f).round() as isize
 }
 
+#[cfg(crossfont_fontconfig)]
 #[inline]
 fn to_fixedpoint_16_6(f: f64) -> c_long {
     (f * 65536.0) as c_long
@@ -136,7 +158,9 @@ impl Rasterize for FreeTypeRasterizer {
     fn new() -> Result<FreeTypeRasterizer, Error> {
         Ok(FreeTypeRasterizer {
             loader: FreeTypeLoader::new()?,
+            #[cfg(crossfont_fontconfig)]
             fallback_lists: HashMap::new(),
+            #[cfg(crossfont_fontconfig)]
             creation_timestamp: Some(Instant::now()),
         })
     }
@@ -191,6 +215,7 @@ impl Rasterize for FreeTypeRasterizer {
     }
 
     fn load_font(&mut self, desc: &FontDesc, size: Size) -> Result<FontKey, Error> {
+        #[cfg(crossfont_fontconfig)]
         if self.creation_timestamp.map_or(true, |timestamp| timestamp.elapsed() > RELOAD_DELAY) {
             self.creation_timestamp = None;
             fc::update_config();
@@ -307,6 +332,7 @@ impl Rasterize for FreeTypeRasterizer {
     }
 }
 
+#[cfg(crossfont_fontconfig)]
 impl From<Slant> for fc::Slant {
     fn from(slant: Slant) -> Self {
         match slant {
@@ -317,6 +343,7 @@ impl From<Slant> for fc::Slant {
     }
 }
 
+#[cfg(crossfont_fontconfig)]
 impl From<Weight> for fc::Weight {
     fn from(weight: Weight) -> Self {
         match weight {
@@ -333,6 +360,7 @@ struct FullMetrics {
 
 impl FreeTypeRasterizer {
     /// Load a font face according to `FontDesc`.
+    #[cfg(crossfont_fontconfig)]
     fn get_face(&mut self, desc: &FontDesc, size: Size) -> Result<FontKey, Error> {
         // Adjust for DPR.
         let size = f64::from(size.as_px());
@@ -422,6 +450,7 @@ impl FreeTypeRasterizer {
         Ok(FullMetrics { size_metrics, cell_width: width as f64 })
     }
 
+    #[cfg(crossfont_fontconfig)]
     fn face_for_glyph(&mut self, glyph_key: GlyphKey) -> FontKey {
         if let Some(face) = self.loader.faces.get(&glyph_key.font_key) {
             if face.ft_face.get_char_index(glyph_key.character as usize).is_some() {
@@ -432,6 +461,7 @@ impl FreeTypeRasterizer {
         self.load_face_with_glyph(glyph_key).unwrap_or(glyph_key.font_key)
     }
 
+    #[cfg(crossfont_fontconfig)]
     fn load_face_with_glyph(&mut self, glyph: GlyphKey) -> Result<FontKey, Error> {
         let fallback_list = self.fallback_lists.get(&glyph.font_key).unwrap();
 
@@ -686,6 +716,7 @@ impl FreeTypeLoader {
         Ok(ft_face)
     }
 
+    #[cfg(crossfont_fontconfig)]
     fn face_from_pattern(
         &mut self,
         pattern: &PatternRef,
@@ -748,6 +779,7 @@ impl FreeTypeLoader {
         }
     }
 
+    #[cfg(crossfont_fontconfig)]
     fn ft_load_flags(pattern: &PatternRef) -> LoadFlag {
         let antialias = pattern.antialias().next().unwrap_or(true);
         let autohint = pattern.autohint().next().unwrap_or(false);
@@ -816,6 +848,7 @@ impl FreeTypeLoader {
         flags
     }
 
+    #[cfg(crossfont_fontconfig)]
     fn ft_render_mode(pat: &PatternRef) -> freetype::RenderMode {
         let antialias = pat.antialias().next().unwrap_or(true);
         let rgba = pat.rgba().next().unwrap_or(Rgba::Unknown);
@@ -828,6 +861,7 @@ impl FreeTypeLoader {
         }
     }
 
+    #[cfg(crossfont_fontconfig)]
     fn ft_lcd_filter(pat: &PatternRef) -> c_uint {
         match pat.lcdfilter().next().unwrap_or(fc::LcdFilter::Default) {
             fc::LcdFilter::None => freetype::ffi::FT_LCD_FILTER_NONE,

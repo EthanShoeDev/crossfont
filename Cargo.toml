@@ -17,9 +17,15 @@ libc = "0.2"
 foreign-types = "0.5"
 log = "0.4"
 
+# FreeType is used on all non-macOS/Windows targets (incl. Android/iOS).
 [target.'cfg(not(any(target_os = "macos", windows)))'.dependencies]
-yeslogic-fontconfig-sys = "5.0.0"
 freetype-rs = "0.36.0"
+
+# Fontconfig is desktop-unix only: exclude Android/iOS so they never link it.
+# (fressh fork) The FreeType backend gates fontconfig use on the
+# `crossfont_fontconfig` cfg set by build.rs for these same targets.
+[target.'cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android", windows)))'.dependencies]
+yeslogic-fontconfig-sys = "5.0.0"
 
 [target.'cfg(not(any(target_os = "macos", windows)))'.build-dependencies]
 pkg-config = "0.3"
