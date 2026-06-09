@@ -27,7 +27,14 @@ freetype-rs = "0.36.0"
 [target.'cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android", windows)))'.dependencies]
 yeslogic-fontconfig-sys = "5.0.0"
 
-[target.'cfg(not(any(target_os = "macos", windows)))'.build-dependencies]
+# build.rs references `pkg_config` unconditionally (the call is gated only by a
+# runtime `if desktop_unix`, not a `#[cfg]`), so the crate must compile on every
+# host — including macOS/Windows where the FreeType+Fontconfig path is unused.
+# Build-dependencies never leak into the final binary, so listing pkg-config here
+# does NOT re-link fontconfig on those targets. Gating this to non-macOS hosts
+# broke the macOS *host* build (build-dep cfgs evaluate against the host), so keep
+# it unconditional.
+[build-dependencies]
 pkg-config = "0.3"
 
 [target.'cfg(target_os = "macos")'.dependencies]
